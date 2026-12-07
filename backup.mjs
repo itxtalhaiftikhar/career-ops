@@ -47,6 +47,7 @@ import { flagValue, hasFlag, validateFlags } from './lib/cli-flags.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
 import { walkTree } from './lib/walk-tree.mjs';
 import { kebab, loadProfileDefault } from './cv-templates.mjs';
+import { recordedFiles } from './lib/templates-install.mjs';
 import { getCareerOpsRoot, getProfilePath, hasProfileOverride } from './path-resolver.mjs';
 import {
   LOCAL_PATHS_FILE,
@@ -191,7 +192,29 @@ function templateUserFiles(dataRoot, warnings, failed) {
   for (const { rel, entry } of levels.flat()) {
     if (entry.isFile() && (isGeneratedTemplateArtifact(rel) || isUserConfiguredTemplateVariant(rel, variants))) found.push(rel);
   }
-  return found.sort();
+  return [...new Set([...found, ...installedPackFiles(dataRoot, warnings, failed)])].sort();
+}
+
+// templates.lock is copied, so the pack files it records have to go with it. A
+// checkout outside the data root is not part of this backup: say so.
+function installedPackFiles(dataRoot, warnings, failed) {
+  let recorded;
+  try {
+    recorded = recordedFiles(dataRoot);
+  } catch (error) {
+    failed.push({ path: 'templates.lock', error: `could not list installed template packs: ${error.message}` });
+    return [];
+  }
+  for (const { rel, message } of recorded.refused) failed.push({ path: rel, error: message });
+  const found = [];
+  const outside = new Set();
+  for (const { checkout, abs } of recorded.files) {
+    const rel = relative(recorded.base, abs);
+    if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) outside.add(checkout);
+    else found.push(rel.split(sep).join('/'));
+  }
+  for (const checkout of outside) warnings.push(`template packs installed in ${checkout} are outside the data root and are not copied. Back that folder's templates/ up separately.`);
+  return found;
 }
 
 // Agent-tool settings can hold API tokens. They are kept out of a backup that
@@ -248,8 +271,8 @@ export function isExcluded(relPath, { includeContacts = false, skipAgentSettings
   if (skipAgentSettings && isAgentSetting(lower)) return true;
   // Any .vcf is a vCard export from contacts.mjs, which takes a custom path.
   if (!includeContacts && isContactFile(dir, base)) return true;
-  // plugins.lock is a User Layer file (USER_PATHS), not a transient lock.
-  if (lower === 'plugins.lock') return false;
+  // plugins.lock and templates.lock are User Layer files (USER_PATHS), not transient locks.
+  if (lower === 'plugins.lock' || lower === 'templates.lock') return false;
   return /\.(lock|tmp|tick|part)$/.test(name);
 }
 
