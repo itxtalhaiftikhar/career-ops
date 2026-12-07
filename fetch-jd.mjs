@@ -17,6 +17,8 @@
  * Exit 3 with `CLOSED_POSTING <evidence>` on stdout when the page itself says the
  * posting is closed: a JobPosting past its validThrough date, closure text
  * in the visible page, or a page that answers HTTP 404 or 410.
+ * Exit 4 with `AMBIGUOUS_POSTING` on stdout, only with --visible, when the page lists several
+ * postings, so a caller does not read the same listing in a browser as one JD.
  * Exit 1 with empty stdout and no stderr noise otherwise — a miss is the
  * expected "fall back to the browser path" case, not an error condition, and
  * a visible miss is the whole point: never a fabricated JD.
@@ -44,16 +46,19 @@ async function main() {
   const args = process.argv.slice(2);
   if (args.includes('--help') || args.includes('-h')) {
     console.log(`Usage:
-  node fetch-jd.mjs <url> [--page-only]
+  node fetch-jd.mjs <url> [--page-only] [--visible]
   node fetch-jd.mjs --help
 
 Options:
   --page-only  Skip the ATS API after a caller already tried it
+  --visible    After the API and JSON-LD tiers miss, accept the page's visible text
+               when it is posting-sized (for callers whose own WebFetch is blocked)
   --help, -h   Print this usage block and exit`);
     process.exit(0);
   }
 
-  const url = args[0];
+  const url = args.find((a) => !a.startsWith('--'));
+  const visible = args.includes('--visible');
 
   if (!url) {
     console.error('usage: node fetch-jd.mjs <url>');
@@ -63,8 +68,8 @@ Options:
   // Tier 1: the ATS's public API. Tier 2: the page's own JSON-LD JobPosting, for
   // template-driven boards no API covers (Phenom, bespoke sites) whose visible
   // HTML carries no JD at all.
-  const result = (args[1] === '--page-only' ? null : await fetchJdViaKnownApi(url, TEXT_CAP, TIMEOUT_MS))
-    ?? (await fetchJdFromPage(url, TEXT_CAP, TIMEOUT_MS));
+  const result = (args.includes('--page-only') ? null : await fetchJdViaKnownApi(url, TEXT_CAP, TIMEOUT_MS))
+    ?? (await fetchJdFromPage(url, TEXT_CAP, TIMEOUT_MS, { visibleFallback: visible }));
   // No stderr, by design: the caller's browser/WebFetch fallback is the
   // intended next step, and warning on every non-covered host would make the
   // normal path look broken.
@@ -86,6 +91,14 @@ Options:
   if (result.closed) {
     process.stdout.write(`CLOSED_POSTING ${result.evidence}`);
     process.exitCode = 3;
+    return;
+  }
+
+  // The page lists several postings (only asked for with --visible): not one JD, and not a miss
+  // either, since a browser read of the same page would be the same listing.
+  if (result.ambiguous) {
+    process.stdout.write('AMBIGUOUS_POSTING');
+    process.exitCode = 4;
     return;
   }
 
