@@ -39,6 +39,8 @@ function build(payload, { profileYaml } = {}) {
   writeFileSync(input, JSON.stringify(payload));
 
   const env = { ...process.env };
+  // The output lives in this temp dir, so it is the tracker workspace here.
+  env.CAREER_OPS_ROOT = dir;
   if (profileYaml !== undefined) {
     const profile = join(dir, 'profile.yml');
     writeFileSync(profile, profileYaml);
@@ -98,7 +100,7 @@ test('page_format on a tex payload is recognized, not reported as an unread key'
   writeFileSync(input, JSON.stringify({ ...BASE, page_format: 'a4' }));
   const run = spawnSync(process.execPath, [join(ROOT, 'build-cv-latex.mjs'), input, out], {
     cwd: ROOT, encoding: 'utf-8',
-    env: { ...process.env, CAREER_OPS_PROFILE: join(dir, 'absent.yml') },
+    env: { ...process.env, CAREER_OPS_PROFILE: join(dir, 'absent.yml'), CAREER_OPS_ROOT: dir },
     maxBuffer: 10 * 1024 * 1024,
   });
   assert.equal(run.status, 0, run.stderr);
