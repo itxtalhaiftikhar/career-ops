@@ -40,16 +40,20 @@ export async function GET() {
 // top. Whatever the GET returns therefore fits the next PUT, and the body is
 // still counted as it arrives. Over the limit, the save is refused rather than
 // trimmed, so nothing is silently dropped.
-const fileBytes = (p: string) => {
+// The existing state's size, measured the same way as the new one (compact
+// JSON of the normalized state), so the file's pretty-printing never adds
+// allowance from one save to the next.
+const savedBytes = (p: string) => {
   try {
-    return fs.statSync(p).size;
+    if (!fs.existsSync(p)) return 0;
+    return progressBytes(normalizeProgress(readJsonFile(p, { ticks: {}, tasks: {} })));
   } catch {
     return 0;
   }
 };
 
 export async function PUT(req: Request) {
-  const limit = progressStateLimit(fileBytes(file()));
+  const limit = progressStateLimit(savedBytes(file()));
   const body = await readJsonObject(req, { maxBytes: limit + PROGRESS_EDIT_BYTES });
   if (!body) return Response.json({ error: "Expected a JSON object." }, { status: 400 });
   if (hasOversizedTask(body)) {

@@ -42,9 +42,11 @@ export const PROGRESS_EDIT_BYTES = 1024 * 1024;
 
 /**
  * The state limit for one save: PROGRESS_STATE_MAX_BYTES, or the size of the
- * file already on disk when that is larger (progress saved before the limit
- * existed), so a state the GET returns can always be saved again.
- * @param {number} existingFileBytes 0 when there is no file
+ * state already saved when that is larger (progress saved before the limit
+ * existed), so a state the GET returns can always be saved again. Pass the
+ * saved state's progressBytes, not the file size, so pretty-printing never
+ * grows the allowance.
+ * @param {number} existingFileBytes progressBytes of the saved state, 0 when there is none
  */
 export function progressStateLimit(existingFileBytes) {
   return Math.max(PROGRESS_STATE_MAX_BYTES, existingFileBytes);

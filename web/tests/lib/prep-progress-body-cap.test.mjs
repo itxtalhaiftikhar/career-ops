@@ -92,6 +92,14 @@ test("progress saved before the limit, over 8 MiB, still loads and saves", async
   assert.equal(Object.keys(saved.tasks).length, 50);
 });
 
+test("saving at the limit never grows the allowance for the next save", async t => {
+  useRoot(t);
+  let n = 1;
+  while (progressBytes(fullLists(n + 1, CJK)) <= PROGRESS_STATE_MAX_BYTES) n++;
+  assert.equal((await put(fullLists(n, CJK))).status, 200);
+  assert.equal((await put(fullLists(n + 1, CJK))).status, 413);
+});
+
 test("long company and tick keys in saved progress survive GET and the next save", async t => {
   const root = useRoot(t);
   const longCompany = "c".repeat(2000);
