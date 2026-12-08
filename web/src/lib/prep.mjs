@@ -23,6 +23,20 @@ export function countDone(file, items, ticks) {
 }
 
 export const MAX_TASK_TEXT = 300;
+export const MAX_TASK_ID = 40;
+export const MAX_TASKS_PER_COMPANY = 200;
+export const MAX_COMPANIES = 500;
+export const MAX_TICKS = 5000;
+
+/**
+ * The largest progress body normalizeProgress can keep, in bytes, from the
+ * limits above: every company at its task limit with ASCII text, a generous
+ * allowance for a company key and each task's JSON punctuation, and the tick
+ * limit with room for a long file::text key. /api/prep-progress caps its
+ * body here, so a state the GET returns can always be saved again.
+ */
+export const PROGRESS_MAX_BYTES =
+  MAX_COMPANIES * (256 + MAX_TASKS_PER_COMPANY * (MAX_TASK_ID + MAX_TASK_TEXT + 64)) + MAX_TICKS * 512;
 
 /** True when a saved task is longer than the limit. The API refuses such input
  *  instead of shortening it, so a save never loses part of what the user typed. */
@@ -36,15 +50,15 @@ export function normalizeProgress(raw) {
   const out = { ticks: {}, tasks: {} };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   if (raw.ticks && typeof raw.ticks === "object" && !Array.isArray(raw.ticks)) {
-    for (const [k, v] of Object.entries(raw.ticks).slice(0, 5000)) if (typeof v === "boolean" && k !== "__proto__") out.ticks[k] = v;
+    for (const [k, v] of Object.entries(raw.ticks).slice(0, MAX_TICKS)) if (typeof v === "boolean" && k !== "__proto__") out.ticks[k] = v;
   }
   if (raw.tasks && typeof raw.tasks === "object" && !Array.isArray(raw.tasks)) {
-    for (const [company, list] of Object.entries(raw.tasks).slice(0, 500)) {
+    for (const [company, list] of Object.entries(raw.tasks).slice(0, MAX_COMPANIES)) {
       if (!Array.isArray(list) || company === "__proto__") continue; // never let a key reach the prototype
       out.tasks[company] = list
         .filter((t) => t && typeof t.id === "string" && typeof t.text === "string")
-        .slice(0, 200)
-        .map((t) => ({ id: t.id.slice(0, 40), text: t.text.slice(0, MAX_TASK_TEXT), done: t.done === true }));
+        .slice(0, MAX_TASKS_PER_COMPANY)
+        .map((t) => ({ id: t.id.slice(0, MAX_TASK_ID), text: t.text.slice(0, MAX_TASK_TEXT), done: t.done === true }));
     }
   }
   return out;
