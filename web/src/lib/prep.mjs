@@ -23,6 +23,39 @@ export function countDone(file, items, ticks) {
 }
 
 export const MAX_TASK_TEXT = 300;
+export const MAX_TASK_ID = 40;
+export const MAX_TASKS_PER_COMPANY = 200;
+export const MAX_COMPANIES = 500;
+export const MAX_TICKS = 5000;
+
+/**
+ * The most a saved progress state may weigh: its compact JSON, in UTF-8 bytes,
+ * the same bytes the viewer sends. Measured, not derived from the counts
+ * above, because a character can take 1 to 6 bytes once encoded and escaped,
+ * and the keys (company slugs, `file::text` ticks) count toward it too.
+ * 8 MiB is about 25,000 full-length ASCII tasks, or 9,000 in CJK.
+ */
+export const PROGRESS_STATE_MAX_BYTES = 8 * 1024 * 1024;
+
+/** Room on top of the state limit for the edit a save carries. */
+export const PROGRESS_EDIT_BYTES = 1024 * 1024;
+
+/**
+ * The state limit for one save: PROGRESS_STATE_MAX_BYTES, or the size of the
+ * state already saved when that is larger (progress saved before the limit
+ * existed), so a state the GET returns can always be saved again. Pass the
+ * saved state's progressBytes, not the file size, so pretty-printing never
+ * grows the allowance.
+ * @param {number} existingFileBytes progressBytes of the saved state, 0 when there is none
+ */
+export function progressStateLimit(existingFileBytes) {
+  return Math.max(PROGRESS_STATE_MAX_BYTES, existingFileBytes);
+}
+
+/** Compact JSON size of a state, in UTF-8 bytes. */
+export function progressBytes(state) {
+  return new TextEncoder().encode(JSON.stringify(state)).length;
+}
 
 /** True when a saved task is longer than the limit. The API refuses such input
  *  instead of shortening it, so a save never loses part of what the user typed. */
@@ -31,20 +64,22 @@ export function hasOversizedTask(raw) {
   return tasks.some((list) => Array.isArray(list) && list.some((t) => t && typeof t.text === "string" && t.text.length > MAX_TASK_TEXT));
 }
 
+
+
 /** Coerce untrusted JSON into { ticks, tasks }. Never throws. */
 export function normalizeProgress(raw) {
   const out = { ticks: {}, tasks: {} };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   if (raw.ticks && typeof raw.ticks === "object" && !Array.isArray(raw.ticks)) {
-    for (const [k, v] of Object.entries(raw.ticks).slice(0, 5000)) if (typeof v === "boolean" && k !== "__proto__") out.ticks[k] = v;
+    for (const [k, v] of Object.entries(raw.ticks).slice(0, MAX_TICKS)) if (typeof v === "boolean" && k !== "__proto__") out.ticks[k] = v;
   }
   if (raw.tasks && typeof raw.tasks === "object" && !Array.isArray(raw.tasks)) {
-    for (const [company, list] of Object.entries(raw.tasks).slice(0, 500)) {
+    for (const [company, list] of Object.entries(raw.tasks).slice(0, MAX_COMPANIES)) {
       if (!Array.isArray(list) || company === "__proto__") continue; // never let a key reach the prototype
       out.tasks[company] = list
         .filter((t) => t && typeof t.id === "string" && typeof t.text === "string")
-        .slice(0, 200)
-        .map((t) => ({ id: t.id.slice(0, 40), text: t.text.slice(0, MAX_TASK_TEXT), done: t.done === true }));
+        .slice(0, MAX_TASKS_PER_COMPANY)
+        .map((t) => ({ id: t.id.slice(0, MAX_TASK_ID), text: t.text.slice(0, MAX_TASK_TEXT), done: t.done === true }));
     }
   }
   return out;
