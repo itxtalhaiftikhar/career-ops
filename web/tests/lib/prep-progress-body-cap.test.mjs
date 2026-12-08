@@ -1,7 +1,8 @@
-// /api/prep-progress receives the whole progress object on every edit, so its
-// body cap is the largest state normalizeProgress keeps (PROGRESS_MAX_BYTES in
-// prep.mjs) rather than the 1 MiB default: any state the GET returns saves
-// again, and a body past the cap is refused without a write.
+// /api/prep-progress receives the whole progress object on every edit, so it
+// takes a saved state up to PROGRESS_STATE_MAX_BYTES (measured as compact
+// UTF-8 JSON) plus room for one edit, rather than the 1 MiB default: any state
+// the route saved comes back from GET and saves again, and anything over is
+// refused without a write.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -9,8 +10,8 @@ import os from "node:os";
 import path from "node:path";
 import "../helpers/web-ts-alias-loader.mjs";
 
-const { PUT } = await import("../../src/app/api/prep-progress/route.ts");
-const { MAX_COMPANIES, MAX_TICKS, PROGRESS_MAX_BYTES } = await import("../../src/lib/prep.mjs");
+const { GET, PUT } = await import("../../src/app/api/prep-progress/route.ts");
+const { MAX_KEY, PROGRESS_MAX_BYTES, PROGRESS_STATE_MAX_BYTES, progressBytes } = await import("../../src/lib/prep.mjs");
 
 function useRoot(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "co-prep-cap-"));
@@ -29,13 +30,15 @@ const put = (body) => PUT(new Request("http://fixture.invalid/api/prep-progress"
   headers: { "content-type": "application/json" },
   body: typeof body === "string" ? body : JSON.stringify(body),
 }));
-const fullLists = (companies) => {
+const fullLists = (companies, text = "Practice the system design round.".padEnd(300, ".")) => {
   const tasks = {};
   for (let c = 0; c < companies; c++) {
-    tasks[`fictional-co-${c}`] = Array.from({ length: 200 }, (_, i) => ({ id: `t${c}-${i}`.padEnd(40, "0"), text: "Practice the system design round.".padEnd(300, "."), done: false }));
+    tasks[`fictional-co-${c}`] = Array.from({ length: 200 }, (_, i) => ({ id: `t${c}-${i}`.padEnd(40, "0"), text, done: false }));
   }
   return { ticks: {}, tasks };
 };
+// 300 CJK characters: 900 bytes of UTF-8 per task, three times the ASCII case.
+const CJK = "界".repeat(300);
 
 test("twenty full task lists save although the body is over 1 MiB", async t => {
   const root = useRoot(t);
@@ -47,11 +50,35 @@ test("twenty full task lists save although the body is over 1 MiB", async t => {
   assert.equal(Object.keys(saved.tasks).length, 20);
 });
 
-test("the largest state the route keeps fits under the cap", () => {
-  const oneList = Buffer.byteLength(JSON.stringify(fullLists(1).tasks["fictional-co-0"]));
-  const ticks = Buffer.byteLength(JSON.stringify(Object.fromEntries(
-    Array.from({ length: MAX_TICKS }, (_, i) => [`interview-prep/fictional-co-${i}.md::${"x".repeat(120)}`, true]))));
-  assert.ok(MAX_COMPANIES * (oneList + 64) + ticks < PROGRESS_MAX_BYTES);
+test("a large CJK state round-trips: saved, read back by GET, saved again", async t => {
+  useRoot(t);
+  const state = fullLists(40, CJK);
+  const bytes = progressBytes(state);
+  assert.ok(bytes > 7 * 1024 * 1024 && bytes <= PROGRESS_STATE_MAX_BYTES, String(bytes));
+  assert.equal((await put(state)).status, 200);
+  const back = await (await GET()).json();
+  assert.equal(progressBytes(back), bytes);
+  back.tasks["fictional-co-0"].push({ id: "new", text: CJK, done: false });
+  back.tasks["fictional-co-0"].shift(); // one edit: swap a task, stay at the limit's side
+  assert.equal((await put(back)).status, 200);
+});
+
+test("a state over the limit is refused with 413 and nothing is written", async t => {
+  const root = useRoot(t);
+  const state = fullLists(48, CJK);
+  const body = JSON.stringify(state);
+  assert.ok(progressBytes(state) > PROGRESS_STATE_MAX_BYTES && Buffer.byteLength(body) < PROGRESS_MAX_BYTES);
+  assert.equal((await put(body)).status, 413);
+  assert.equal(fs.existsSync(path.join(root, "data", "prep-progress.json")), false);
+});
+
+test("a company or tick key over MAX_KEY is refused, not cut", async t => {
+  const root = useRoot(t);
+  const long = "k".repeat(MAX_KEY + 1);
+  assert.equal((await put({ ticks: { [long]: true }, tasks: {} })).status, 400);
+  assert.equal((await put({ ticks: {}, tasks: { [long]: [] } })).status, 400);
+  assert.equal(fs.existsSync(path.join(root, "data", "prep-progress.json")), false);
+  assert.equal((await put({ ticks: { ["k".repeat(MAX_KEY)]: true }, tasks: {} })).status, 200);
 });
 
 test("thirty full task lists save too", async t => {

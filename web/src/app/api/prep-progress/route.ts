@@ -2,7 +2,16 @@ import path from "node:path";
 import { careerOpsRoot } from "@/lib/career-ops";
 import { atomicWrite } from "@/lib/core/safe-write";
 import { readJsonObject } from "@/lib/json-body";
-import { hasOversizedTask, MAX_TASK_TEXT, normalizeProgress, PROGRESS_MAX_BYTES } from "@/lib/prep.mjs";
+import {
+  hasOversizedKey,
+  hasOversizedTask,
+  MAX_KEY,
+  MAX_TASK_TEXT,
+  normalizeProgress,
+  PROGRESS_MAX_BYTES,
+  PROGRESS_STATE_MAX_BYTES,
+  progressBytes,
+} from "@/lib/prep.mjs";
 import { readJsonFile } from "@/lib/json-file.mjs";
 
 export const runtime = "nodejs";
@@ -26,9 +35,11 @@ export async function GET() {
 }
 
 // The viewer sends the whole progress object on every edit, so the body grows
-// with it. The cap is the largest state normalizeProgress keeps (prep.mjs,
-// about 43 MB), not the 1 MiB default, which would refuse a state the GET
-// above returns. It stays a fixed bound: the body is still counted as it arrives.
+// with it. A saved state may weigh up to PROGRESS_STATE_MAX_BYTES (8 MiB,
+// measured as the compact JSON the viewer sends); the body cap adds room for
+// one edit on top. A state this route saved therefore always fits the next
+// PUT, and the body is still counted as it arrives. Over the limit, the save
+// is refused rather than trimmed, so nothing is silently dropped.
 
 export async function PUT(req: Request) {
   const body = await readJsonObject(req, { maxBytes: PROGRESS_MAX_BYTES });
@@ -36,8 +47,15 @@ export async function PUT(req: Request) {
   if (hasOversizedTask(body)) {
     return Response.json({ error: `A task is longer than ${MAX_TASK_TEXT} characters. Shorten it.` }, { status: 400 });
   }
+  if (hasOversizedKey(body)) {
+    return Response.json({ error: `A company or checklist key is longer than ${MAX_KEY} characters.` }, { status: 400 });
+  }
+  const state = normalizeProgress(body);
+  if (progressBytes(state) > PROGRESS_STATE_MAX_BYTES) {
+    return Response.json({ error: "Your prep progress is over 8 MiB. Remove some tasks, then try again." }, { status: 413 });
+  }
   try {
-    atomicWrite(file(), JSON.stringify(normalizeProgress(body), null, 2));
+    atomicWrite(file(), JSON.stringify(state, null, 2));
     return Response.json({ ok: true });
   } catch {
     return Response.json({ error: "Could not write data/prep-progress.json." }, { status: 500 });
