@@ -1,8 +1,8 @@
 // /api/prep-progress receives the whole progress object on every edit, so it
 // takes a saved state up to PROGRESS_STATE_MAX_BYTES (measured as compact
-// UTF-8 JSON) plus room for one edit, rather than the 1 MiB default: any state
-// the route saved comes back from GET and saves again, and anything over is
-// refused without a write.
+// UTF-8 JSON), or the size of the file already on disk when that is larger,
+// plus room for one edit, rather than the 1 MiB default: any state the GET
+// returns saves again, and anything over is refused without a write.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -11,7 +11,8 @@ import path from "node:path";
 import "../helpers/web-ts-alias-loader.mjs";
 
 const { GET, PUT } = await import("../../src/app/api/prep-progress/route.ts");
-const { MAX_KEY, PROGRESS_MAX_BYTES, PROGRESS_STATE_MAX_BYTES, progressBytes } = await import("../../src/lib/prep.mjs");
+const { PROGRESS_EDIT_BYTES, PROGRESS_STATE_MAX_BYTES, progressBytes } = await import("../../src/lib/prep.mjs");
+const PROGRESS_MAX_BYTES = PROGRESS_STATE_MAX_BYTES + PROGRESS_EDIT_BYTES;
 
 function useRoot(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "co-prep-cap-"));
@@ -72,13 +73,37 @@ test("a state over the limit is refused with 413 and nothing is written", async 
   assert.equal(fs.existsSync(path.join(root, "data", "prep-progress.json")), false);
 });
 
-test("a company or tick key over MAX_KEY is refused, not cut", async t => {
+const seed = (root, state) => {
+  fs.mkdirSync(path.join(root, "data"), { recursive: true });
+  fs.writeFileSync(path.join(root, "data", "prep-progress.json"), JSON.stringify(state, null, 2));
+};
+
+test("progress saved before the limit, over 8 MiB, still loads and saves", async t => {
   const root = useRoot(t);
-  const long = "k".repeat(MAX_KEY + 1);
-  assert.equal((await put({ ticks: { [long]: true }, tasks: {} })).status, 400);
-  assert.equal((await put({ ticks: {}, tasks: { [long]: [] } })).status, 400);
-  assert.equal(fs.existsSync(path.join(root, "data", "prep-progress.json")), false);
-  assert.equal((await put({ ticks: { ["k".repeat(MAX_KEY)]: true }, tasks: {} })).status, 200);
+  const legacy = fullLists(50, CJK);
+  assert.ok(progressBytes(legacy) > PROGRESS_STATE_MAX_BYTES);
+  seed(root, legacy);
+  const back = await (await GET()).json();
+  assert.equal(progressBytes(back), progressBytes(legacy));
+  back.tasks["fictional-co-0"][0].done = true;
+  assert.equal((await put(back)).status, 200);
+  const saved = JSON.parse(fs.readFileSync(path.join(root, "data", "prep-progress.json"), "utf8"));
+  assert.equal(saved.tasks["fictional-co-0"][0].done, true);
+  assert.equal(Object.keys(saved.tasks).length, 50);
+});
+
+test("long company and tick keys in saved progress survive GET and the next save", async t => {
+  const root = useRoot(t);
+  const longCompany = "c".repeat(2000);
+  const longTick = `interview-prep/${"f".repeat(1500)}.md::Practice`;
+  seed(root, { ticks: { [longTick]: true }, tasks: { [longCompany]: [{ id: "a", text: "Prep", done: false }] } });
+  const back = await (await GET()).json();
+  assert.equal(back.ticks[longTick], true);
+  assert.ok(back.tasks[longCompany]);
+  assert.equal((await put(back)).status, 200);
+  const saved = JSON.parse(fs.readFileSync(path.join(root, "data", "prep-progress.json"), "utf8"));
+  assert.equal(saved.ticks[longTick], true);
+  assert.ok(saved.tasks[longCompany]);
 });
 
 test("thirty full task lists save too", async t => {

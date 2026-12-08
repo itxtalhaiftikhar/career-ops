@@ -1,16 +1,15 @@
+import fs from "node:fs";
 import path from "node:path";
 import { careerOpsRoot } from "@/lib/career-ops";
 import { atomicWrite } from "@/lib/core/safe-write";
 import { readJsonObject } from "@/lib/json-body";
 import {
-  hasOversizedKey,
   hasOversizedTask,
-  MAX_KEY,
   MAX_TASK_TEXT,
   normalizeProgress,
-  PROGRESS_MAX_BYTES,
-  PROGRESS_STATE_MAX_BYTES,
+  PROGRESS_EDIT_BYTES,
   progressBytes,
+  progressStateLimit,
 } from "@/lib/prep.mjs";
 import { readJsonFile } from "@/lib/json-file.mjs";
 
@@ -35,23 +34,29 @@ export async function GET() {
 }
 
 // The viewer sends the whole progress object on every edit, so the body grows
-// with it. A saved state may weigh up to PROGRESS_STATE_MAX_BYTES (8 MiB,
-// measured as the compact JSON the viewer sends); the body cap adds room for
-// one edit on top. A state this route saved therefore always fits the next
-// PUT, and the body is still counted as it arrives. Over the limit, the save
-// is refused rather than trimmed, so nothing is silently dropped.
+// with it. A saved state may weigh up to 8 MiB (measured as the compact JSON
+// the viewer sends), or as much as the file already on disk when progress
+// saved before this limit is bigger; the body cap adds room for one edit on
+// top. Whatever the GET returns therefore fits the next PUT, and the body is
+// still counted as it arrives. Over the limit, the save is refused rather than
+// trimmed, so nothing is silently dropped.
+const fileBytes = (p: string) => {
+  try {
+    return fs.statSync(p).size;
+  } catch {
+    return 0;
+  }
+};
 
 export async function PUT(req: Request) {
-  const body = await readJsonObject(req, { maxBytes: PROGRESS_MAX_BYTES });
+  const limit = progressStateLimit(fileBytes(file()));
+  const body = await readJsonObject(req, { maxBytes: limit + PROGRESS_EDIT_BYTES });
   if (!body) return Response.json({ error: "Expected a JSON object." }, { status: 400 });
   if (hasOversizedTask(body)) {
     return Response.json({ error: `A task is longer than ${MAX_TASK_TEXT} characters. Shorten it.` }, { status: 400 });
   }
-  if (hasOversizedKey(body)) {
-    return Response.json({ error: `A company or checklist key is longer than ${MAX_KEY} characters.` }, { status: 400 });
-  }
   const state = normalizeProgress(body);
-  if (progressBytes(state) > PROGRESS_STATE_MAX_BYTES) {
+  if (progressBytes(state) > limit) {
     return Response.json({ error: "Your prep progress is over 8 MiB. Remove some tasks, then try again." }, { status: 413 });
   }
   try {
