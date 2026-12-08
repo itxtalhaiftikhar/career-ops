@@ -45,6 +45,7 @@ import { readLockedSections } from './theme-style.mjs';
 import { hasRequiredFields, templateSlotWarnings, validatePayload } from './lib/cv-payload-schema.mjs';
 import { resolveTrackerPath, resolveWorkspaceRoot } from './tracker-utils.mjs';
 import { PAGE_WIDTHS, resolvePageFormat } from './lib/page-format.mjs';
+import { isWorkspaceOutput } from './lib/workspace-output.mjs';
 import { PARTIAL_SECTIONS, declaredSections, parseMeta } from './lib/template-manifest.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -1054,6 +1055,10 @@ async function runMarkdown(args) {
   const absInput = resolve(inputPath);
   const absOutput = resolve(outputPath);
   const templatePath = templateArg ? resolve(templateArg) : TEMPLATE_PATH;
+  if (!isWorkspaceOutput(absOutput, workspaceRoot)) {
+    console.error(`Refusing to write the CV outside the tracker workspace: ${absOutput}`);
+    process.exit(1);
+  }
   if (!existsSync(absInput)) {
     console.error(`Input file not found: ${absInput}`);
     process.exit(1);
@@ -1161,6 +1166,10 @@ async function main() {
   const absOutput = resolve(outputPath);
   const templatePath = templateArg ? resolve(templateArg) : TEMPLATE_PATH;
 
+  if (!isWorkspaceOutput(absOutput, workspaceRoot)) {
+    console.error(`Refusing to write the CV outside the tracker workspace: ${absOutput}`);
+    process.exit(1);
+  }
   if (!existsSync(absInput)) {
     console.error(`Input file not found: ${absInput}`);
     process.exit(1);
